@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { unzipFirst, decodeVehicles } from './gtfsrt.mjs';
-import { buildPath, distanceAt, nearestOnPath, timeAt } from './public/motion.js';
+import { buildPath, distanceAt, nearestOnPath, timeAt } from './web/motion.js';
 import { STATIONS, crsOf, fetchBoard, matchService, matchTrips } from './rail.mjs';
 import { Patterns } from './patterns.mjs';
 
@@ -216,7 +216,8 @@ const trip = cached(200, 60e3, async id => {
   return { headsign: leg.headsign || leg.to.name, operator: leg.agencyName || '', stops };
 });
 
-const NM = new URL('./node_modules/', import.meta.url), PUB = new URL('./public/', import.meta.url);
+// Not called "public": some hosts serve a folder of that name themselves, without these headers.
+const NM = new URL('./node_modules/', import.meta.url), PUB = new URL('./web/', import.meta.url);
 const FILES = {
   '/': [PUB, 'index.html'], '/app.js': [PUB, 'app.js'], '/motion.js': [PUB, 'motion.js'], '/models.js': [PUB, 'models.js'], '/style.css': [PUB, 'style.css'], '/panels.js': [PUB, 'panels.js'], '/alerts.js': [PUB, 'alerts.js'],
   '/sw.js': [PUB, 'sw.js'], '/icon.svg': [PUB, 'icon.svg'], '/manifest.webmanifest': [PUB, 'manifest.webmanifest'],

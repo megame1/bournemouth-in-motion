@@ -1,5 +1,5 @@
 // National Rail live departure boards (Rail Data Marketplace), matched to timetable trips.
-import { london } from './public/motion.js';
+import { london } from './web/motion.js';
 
 export const STATIONS = { 'Wareham': 'WRM', 'Holton Heath': 'HOL', 'Hamworthy': 'HAM', 'Poole': 'POO', 'Parkstone': 'PKS', 'Branksome': 'BSM',
   'Bournemouth': 'BMH', 'Pokesdown': 'POK', 'Christchurch': 'CHR', 'Hinton Admiral': 'HNA', 'New Milton': 'NWM' };

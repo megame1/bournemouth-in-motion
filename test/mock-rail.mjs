@@ -2,7 +2,7 @@
 // Try it: node test/mock-rail.mjs   then start the app with NATIONAL_RAIL_URL=http://localhost:4199 and NATIONAL_RAIL_KEY=mock-key-for-testing
 import http from 'node:http';
 import { STATIONS, plain } from '../rail.mjs';
-import { london } from '../public/motion.js';
+import { london } from '../web/motion.js';
 const H = { headers: { 'User-Agent': 'bournemouth-live-3d/1.0 (test)' } }, IDS = { BMH: 'BOMO', POO: 'POOLE', CHR: 'CHRISTC' };
 http.createServer(async (req, res) => {
   const crs = req.url.match(/\/(\w{3})\?/)?.[1];

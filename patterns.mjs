@@ -1,5 +1,5 @@
 // What usually happens: local knowledge, delays this app has seen, and busyness people reported in it.
-import { london } from './public/motion.js';
+import { london } from './web/motion.js';
 import { loadJson, saveJson } from './store.mjs';
 
 // School holidays set by BCP Council, first to last day: bcpcouncil.gov.uk/schools-and-learning/school-term-and-holiday-dates

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { delayMs, parseService, matchTrips, matchService } from '../rail.mjs';
-import { cleanAlert, dueEvents, isActive, AlertStore } from '../public/alerts.js';
+import { cleanAlert, dueEvents, isActive, AlertStore } from '../web/alerts.js';
 import { Patterns, dayType } from '../patterns.mjs';
-import { applyDelays, timeAt, nearestOnPath } from '../public/motion.js';
+import { applyDelays, timeAt, nearestOnPath } from '../web/motion.js';
 
 const MIN = 60e3, T = Date.parse('2026-12-23T08:00:00Z'); // a Wednesday
 
