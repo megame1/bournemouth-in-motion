@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12303b">
+<title>Bournemouth in motion</title>
+<meta name="description" content="A free live 3D map of buses, trains and ferries around Bournemouth, Poole and Christchurch, with departures, journeys and alerts.">
+<meta property="og:title" content="Bournemouth in motion">
+<meta property="og:description" content="A live 3D map of buses, trains and ferries around Bournemouth.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/lib/maplibre-gl.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="map"></div>
+<canvas id="labels" aria-hidden="true"></canvas>
+
+<section id="panel" class="folded" aria-label="Vehicles on the map">
+  <h1>Bournemouth in motion</h1>
+  <div id="tabs" role="tablist" aria-label="Panel">
+    <button role="tab" data-tab="map" aria-controls="tab-map">Map</button><button role="tab" data-tab="stops" aria-controls="tab-stops">Stops</button><button role="tab" data-tab="journeys" aria-controls="tab-journeys">Journeys</button><button role="tab" data-tab="alerts" aria-controls="tab-alerts">Alerts</button>
+  </div>
+
+  <button type="button" id="fold">Hide</button>
+  <div id="tab-map" role="tabpanel">
+    <p id="state" role="status">Loading vehicles…</p>
+    <div id="modes"></div>
+    <label class="row small" id="estRow"><input type="checkbox" id="est"> Show scheduled buses too</label>
+    <label class="row small"><input type="checkbox" id="busyOn" checked> Show how busy vehicles are</label>
+    <label class="field" for="route">Show one route</label>
+    <select id="route"><option value="">All routes</option></select>
+    <div id="places" class="wrap" role="group" aria-label="Go to a place"></div>
+    <details id="railNews" hidden></details>
+    <p class="credits"><a href="https://uisolo.com/">By Solomon Fosu</a> · <a href="https://github.com/megame1/bournemouth-in-motion">Code</a> · <a href="https://transitous.org/sources/">Data sources</a></p>
+  </div>
+
+  <div id="tab-stops" role="tabpanel" hidden>
+    <label class="field" for="stopSearch">Find a stop, station or place</label>
+    <input id="stopSearch" type="search" autocomplete="off"><div id="stopResults" class="results"></div>
+    <div id="saved" class="wrap"></div>
+    <p id="savedHint">Click a stop on the map or search to see its departures. Saved stops appear here.</p>
+    <div id="board" hidden>
+      <h3 id="boardName"></h3>
+      <div class="wrap"><button type="button" id="saveStop" aria-pressed="false">Save stop</button><button type="button" id="boardAlert">Schedule alert</button><button type="button" id="closeBoard">Close</button></div>
+      <ol id="boardRows"></ol>
+    </div>
+  </div>
+
+  <div id="tab-journeys" role="tabpanel" hidden>
+    <form id="journey">
+      <label class="field" for="j-from">From</label><input id="j-from" autocomplete="off" placeholder="Stop, address or place"><div id="j-from-list" class="results"></div>
+      <label class="field" for="j-to">To</label><input id="j-to" autocomplete="off" placeholder="Stop, address or place"><div id="j-to-list" class="results"></div>
+      <div class="wrap"><select id="j-when" aria-label="When"><option value="now">Leave now</option><option value="depart">Leave at</option><option value="arrive">Arrive by</option></select><input type="time" id="j-time" aria-label="Time" hidden><button type="button" id="swap">Swap</button></div>
+      <div class="wrap"><button class="main">Find journeys</button><button type="button" id="j-clear" hidden>Clear</button></div>
+    </form>
+    <div id="j-out" aria-live="polite"></div>
+  </div>
+
+  <div id="tab-alerts" role="tabpanel" hidden>
+    <p>Get told before a departure, or if it’s late or cancelled. Keep this page open, even in the background. Alerts are saved only on this device.</p>
+    <div id="alertList"></div>
+    <p id="noAlerts">No alerts yet. Schedule one below, or press Remind next to a departure.</p>
+    <details id="alertForm"><summary>Schedule an alert</summary>
+      <form id="newAlert">
+        <label class="field" for="a-stop">Stop or station</label><input id="a-stop" autocomplete="off"><div id="a-stop-list" class="results"></div>
+        <label class="field" for="a-route">Service</label><select id="a-route"><option value='["",""]'>Any service</option></select>
+        <span class="field">Days</span><div id="a-days" role="group" aria-label="Days"></div>
+        <div class="pair"><span><label class="field" for="a-from">Departures from</label><input type="time" id="a-from" value="08:00" required></span><span><label class="field" for="a-to">until</label><input type="time" id="a-to" value="08:30" required></span></div>
+        <label class="field" for="a-lead">Remind me</label><select id="a-lead"><option value="5">5 min before</option><option value="10" selected>10 min before</option><option value="15">15 min before</option><option value="30">30 min before</option><option value="0">Only if there is a problem</option></select>
+        <label class="row small"><input type="checkbox" id="a-late" checked> Warn me about delays and cancellations</label>
+        <button class="main">Save alert</button><p id="a-error" class="warn" role="alert"></p>
+      </form>
+    </details>
+    <div class="wrap"><button type="button" id="allowNotify" hidden>Turn on notifications</button></div>
+  </div>
+</section>
+
+<section id="card" aria-label="Selected vehicle" hidden>
+  <button id="close" aria-label="Close">×</button>
+  <h2><span id="cName"></span> <span id="cDest"></span></h2>
+  <p id="cSub"></p>
+  <div id="cBusy"></div>
+  <button id="follow" aria-pressed="false">Follow</button>
+  <ol id="cStops"></ol>
+</section>
+
+<div id="toasts" role="status"></div>
+
+<section id="time" aria-label="Time">
+  <button id="live" aria-pressed="true">Live</button>
+  <output id="clock">--:--</output>
+  <button type="button" id="timeMore" aria-expanded="false">Time</button>
+  <input type="date" id="date" aria-label="Date">
+  <input type="range" id="slider" min="0" max="1439" step="1" aria-label="Time of day">
+  <div id="speeds" role="group" aria-label="Playback speed">
+    <button data-s="0">Pause</button><button data-s="1">1×</button><button data-s="10">10×</button><button data-s="60">60×</button>
+  </div>
+</section>
+<script src="/lib/maplibre-gl.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

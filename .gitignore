@@ -1,0 +1,8 @@
+node_modules/
+*.log
+.env
+data/
+test-data/
+.claude/
+.hostinger/
+*.zip
