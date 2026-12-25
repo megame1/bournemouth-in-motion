@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { delayMs, parseService, matchTrips, matchService } from '../rail.mjs';
 import { cleanAlert, dueEvents, isActive, AlertStore } from '../web/alerts.js';
-import { Patterns, dayType } from '../patterns.mjs';
+import { Patterns, dayType, ordinaryDay } from '../patterns.mjs';
 import { applyDelays, timeAt, nearestOnPath } from '../web/motion.js';
 
 const MIN = 60e3, T = Date.parse('2026-12-23T08:00:00Z'); // a Wednesday
@@ -112,4 +112,10 @@ test('reports made in the app set the usual busyness; one report per trip', () =
   p.report({ trip: 'a', route: 'm1', headsign: 'Poole', level: 0, t }); p.report({ trip: 'a', route: 'm1', headsign: 'Poole', level: 2, t });
   const u = p.usual({ mode: 'bus', route: 'm1', headsign: 'Poole', t });
   assert.equal(u.text, 'Usually busy'); assert.match(u.basis, /^1 report /);
+});
+
+test('the ordinary weekday used on quiet days skips weekends and Christmas', () => {
+  assert.equal(ordinaryDay('2026-12-25'), '2026-12-29');
+  assert.equal(ordinaryDay('2024-12-24'), '2024-12-31'); // 25 and 26 December fell midweek
+  assert.equal(ordinaryDay('2024-12-31'), '2025-01-02');
 });

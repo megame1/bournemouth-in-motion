@@ -73,3 +73,10 @@ export class Patterns {
     return { level, text, basis, slow, guess: !seen.length && !known };
   }
 }
+
+// The next Tuesday, Wednesday or Thursday that is not Christmas, Boxing Day or New Year's Day.
+export function ordinaryDay(date) {
+  const d = new Date(date + 'T12:00:00Z');
+  do d.setUTCDate(d.getUTCDate() + 1); while (![2, 3, 4].includes(d.getUTCDay()) || /-(12-2[56]|01-01)$/.test(d.toISOString().slice(0, 10)));
+  return d.toISOString().slice(0, 10);
+}

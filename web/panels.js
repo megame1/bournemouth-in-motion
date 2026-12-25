@@ -9,6 +9,11 @@ export async function api(path, body) {
   if (!r.ok) throw new Error(j.error);
   return j;
 }
+// Some browsers block site storage. Then saved stops and alerts last until the page is closed.
+export const storage = (() => {
+  try { localStorage.getItem('alerts'); return localStorage; }
+  catch { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }; }
+})();
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], WEEK = [1, 2, 3, 4, 5, 6, 0];
 export const LEVEL = ['quiet', 'filling', 'packed'];
 const mins = ms => Math.round(ms / 60e3);
@@ -22,8 +27,8 @@ export function busyBadge(busy, usual) {
 
 export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
   let stops = [], board = null, boardTimer, tab = 'map';
-  const store = new AlertStore(localStorage);
-  const saved = JSON.parse(localStorage.getItem('savedStops') || '[]');
+  const store = new AlertStore(storage);
+  const saved = JSON.parse(storage.getItem('savedStops') || '[]');
 
   // ---------- tabs ----------
   const tabs = [...document.querySelectorAll('#tabs button')];
@@ -91,7 +96,7 @@ export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
   $('saveStop').onclick = () => {
     const i = saved.findIndex(s => s.id === board.stop.id);
     if (i >= 0) saved.splice(i, 1); else { const { id, name, lat, lon, mode } = board.stop; saved.push({ id, name, lat, lon, mode }); }
-    localStorage.setItem('savedStops', JSON.stringify(saved)); drawStar(); drawSaved();
+    storage.setItem('savedStops', JSON.stringify(saved)); drawStar(); drawSaved();
   };
   $('closeBoard').onclick = () => { board = null; clearTimeout(boardTimer); $('board').hidden = true; drawSaved(); };
   async function refreshBoard() {
@@ -106,6 +111,8 @@ export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
     } catch (e) { if (board === b) $('boardRows').replaceChildren(el('li', { textContent: 'Departures unavailable, retrying. ' + e.message })); }
     if (board === b) boardTimer = setTimeout(refreshBoard, 30e3);
   }
+  // Say which day when it is not the one on the clock.
+  const dayName = t => { const { date } = london(t); return date === london(ctx.getTime()).date ? '' : DAYS[new Date(date + 'T12:00:00Z').getUTCDay()] + ' '; };
   function departureRow(d, stop) {
     const left = mins(d.expected - ctx.getTime()), late = mins(d.expected - d.sched);
     const status = d.cancelled ? 'Cancelled' : d.delayed ? 'Delayed' : late >= 1 ? `Expected ${london(d.expected).hhmm}` : d.live ? 'On time' : 'Scheduled';
@@ -113,7 +120,7 @@ export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
     return el('li', { className: d.cancelled ? 'off' : '' },
       el('span', { className: 'chip', textContent: d.route || 'Bus', style: { '--c': ctx.colours[d.mode] } }),
       el('span', { className: 'to', textContent: d.headsign }), el('small', { className: d.cancelled || d.delayed || late >= 5 ? 'warn' : d.live ? 'good' : '', textContent: [status, d.platform && 'platform ' + d.platform, !d.cancelled && (d.busy?.text || (d.usual && !d.usual.guess && d.usual.text.toLowerCase())), !d.cancelled && d.usual?.slow && 'often slow at this time', d.reason].filter(Boolean).join(' · ') }),
-      el('b', { textContent: d.cancelled ? '' : left < 1 ? 'Due' : left < 60 ? left + ' min' : london(d.expected).hhmm }), bell);
+      el('b', { textContent: d.cancelled ? '' : left < 1 ? 'Due' : left < 60 ? left + ' min' : dayName(d.expected) + london(d.expected).hhmm }), bell);
   }
   function remind(d, stop, button) {
     const t = london(d.sched), left = mins(d.expected - Date.now()), lead = Math.max(1, Math.min(10, left - 1));
@@ -172,7 +179,7 @@ export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
     if (all.length) ctx.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: innerWidth > 760 ? { left: 360, right: 80, top: 80, bottom: 120 } : { left: 30, right: 30, top: 90, bottom: innerHeight * .52 }, pitch: 45 });
     $('j-clear').hidden = false;
   }
-  $('j-clear').onclick = () => { ctx.map.getSource('tm-journey').setData({ type: 'FeatureCollection', features: [] }); $('j-out').replaceChildren(); $('j-clear').hidden = true; };
+  $('j-clear').onclick = () => { ctx.map.getSource('tm-journey')?.setData({ type: 'FeatureCollection', features: [] }); $('j-out').replaceChildren(); $('j-clear').hidden = true; };
 
   // ---------- alerts ----------
   function describeAlert(a) {

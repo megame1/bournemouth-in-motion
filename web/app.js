@@ -14,7 +14,17 @@ const BUCKET = 600e3, MIN = 60e3;
 
 // ---------- map ----------
 const CENTRE = [-1.872, 50.7215];
-const map = window.map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/positron', center: CENTRE, zoom: 14.6, pitch: 60, bearing: 18,
+let mapError = '';
+// Without WebGL there is no map, but stops, journeys and alerts must still work, so stand in a map that does nothing.
+function startMap(options) {
+  try { return new maplibregl.Map(options); }
+  catch (e) {
+    console.warn('Map:', e.message.slice(0, 200));
+    mapError = 'This browser can’t draw the 3D map. Turn on graphics acceleration in its settings, then restart it. Stops, journeys and alerts still work.';
+    return new Proxy({}, { get: () => () => undefined });
+  }
+}
+const map = window.map = startMap({ container: 'map', style: 'https://tiles.openfreemap.org/styles/positron', center: CENTRE, zoom: 14.6, pitch: 60, bearing: 18,
   maxPitch: 78, minZoom: 9.5, maxBounds: [[-2.6, 50.35], [-1.2, 51.05]], canvasContextAttributes: { antialias: true }, attributionControl: { compact: true, customAttribution: '' } });
 // Data licences require credits; keep them one tap away behind the small i.
 map.on('sourcedata', function tuck() {
@@ -25,7 +35,15 @@ map.on('sourcedata', function tuck() {
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: true }), 'top-right');
-map.on('error', e => console.warn('Map:', e.error?.message));
+map.on('error', e => { console.warn('Map:', e.error?.message); if (!styled) plainMap(); });
+// Some networks block the map pictures. Show the vehicles, routes and stops on a plain background instead.
+let styled = false;
+const plainTimer = setTimeout(() => plainMap(), 12e3);
+function plainMap() {
+  if (styled || mapError) return;
+  mapError = 'The background map is blocked on this connection. Vehicles, stops and journeys still work.';
+  map.setStyle({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': PALETTE.day.land } }] });
+}
 
 const origin = maplibregl.MercatorCoordinate.fromLngLat(CENTRE), unit = origin.meterInMercatorCoordinateUnits();
 const project = c => { const m = maplibregl.MercatorCoordinate.fromLngLat(c); return [(m.x - origin.x) / unit, (origin.y - m.y) / unit]; };
@@ -54,8 +72,8 @@ function paint(name) {
     else if (type === 'line') set(id, 'line-color', /water/.test(id) ? p.water : p.road);
     else if (type === 'symbol') { set(id, 'text-color', p.text); set(id, 'text-halo-color', p.halo); }
   }
-  set('tm-buildings', 'fill-extrusion-color', p.building);
-  set('tm-stations', 'text-color', p.text); set('tm-stations', 'text-halo-color', p.halo);
+  if (map.getLayer('tm-buildings')) set('tm-buildings', 'fill-extrusion-color', p.building);
+  if (map.getLayer('tm-stations')) { set('tm-stations', 'text-color', p.text); set('tm-stations', 'text-halo-color', p.halo); }
   map.setSky({ 'sky-color': p.sky, 'horizon-color': p.horizon, 'fog-color': p.horizon, 'sky-horizon-blend': .6, 'horizon-fog-blend': .6, 'fog-ground-blend': .85 });
   fleet.ambient.intensity = name === 'day' ? 4.2 : 3.2; fleet.sun.intensity = name === 'day' ? 3 : 1.6;
 }
@@ -66,7 +84,7 @@ const trips = new Map(), gps = new Map(), loaded = new Map();
 const shown = { bus: true, train: true, coach: true, ferry: true };
 let isLive = true, simT = Date.now(), speed = 1, last = performance.now(), route = '', selected = null, following = false, drawn = [];
 let rail = { configured: false, trips: {} };
-let tripError = '', gpsError = '', gpsReady = false, epoch = 0;
+let tripError = '', gpsError = '', gpsReady = false, epoch = 0, typical = null;
 
 function addSegments(list) {
   const touched = new Set();
@@ -335,23 +353,26 @@ function filterLines() {
 
 let stateKey = '';
 function tick() {
+  if (isLive) simT = Date.now(); // the map also does this, when there is one
   loadAround(simT);
   const l = london(simT);
   if (document.activeElement !== $('slider')) { $('clock').textContent = l.hhmm; $('slider').value = l.h * 60 + l.m; }
   if (document.activeElement !== $('date')) $('date').value = l.date;
-  if (map.getLayer('tm-buildings')) paint(sunIsUp(simT) ? 'day' : 'night');
+  if (map.getLayer('vehicles')) paint(sunIsUp(simT) ? 'day' : 'night');
   if (lastCounts) for (const m in lastCounts) countEl[m].textContent = lastCounts[m];
   describe();
-  const quiet = isLive && gpsReady && !gpsError && lastCounts && l.h < 6;
-  const text = tripError || (isLive && gpsError) || (isLive ? '' : 'Showing scheduled times.');
+  const quiet = isLive && gpsReady && !gpsError && lastCounts && (typical || l.h < 6);
+  const text = mapError || tripError || (isLive && (gpsError || (!gpsReady ? 'Loading live buses…' : net ? '' : 'Loading routes and stops…'))) || (isLive ? '' : 'Showing scheduled times.');
   if (stateKey !== text + quiet) {
     stateKey = text + quiet; $('state').textContent = text; $('state').hidden = !text && !quiet;
-    if (quiet) $('state').append('Few services run at this hour.', el('button', { textContent: 'Watch the 08:30 rush', onclick: () => seek(fromLondon(london(Date.now()).date, 510), 1) }));
+    if (quiet) $('state').append(text ? ' ' : '', typical ? 'Very few services run today. Routes and stops are from the normal timetable.' : 'Few services run at this hour.', el('button', { textContent: typical ? 'Watch a normal 08:30 rush' : 'Watch the 08:30 rush', onclick: () => seek(fromLondon(typical || london(Date.now()).date, 510), 1) }));
   }
 }
 
 // ---------- start ----------
-map.once('style.load', async () => {
+map.once('style.load', () => {
+  styled = true; clearTimeout(plainTimer);
+  const full = !!map.getSource('openmaptiles');
   const first = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
   for (const { id, type } of map.getStyle().layers) if ((type === 'fill' && /building/.test(id)) || /shield/.test(id)) map.setLayoutProperty(id, 'visibility', 'none');
   map.addSource('tm-net', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: 'Bus GPS: <a href="https://www.bus-data.dft.gov.uk/">Bus Open Data Service</a> | Timetables: <a href="https://transitous.org/sources/">Transitous</a>' });
@@ -363,23 +384,27 @@ map.once('style.load', async () => {
   map.addSource('tm-journey', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'tm-journey', type: 'line', source: 'tm-journey', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['match', ['get', 'mode'], 'walk', '#f59e0b', '#ffcf4a'], 'line-width': ['match', ['get', 'mode'], 'walk', 4, 9] } }, first);
   map.addLayer({ id: 'tm-dots', type: 'circle', source: 'tm-stops', minzoom: 14.5, filter: ['!=', ['get', 'mode'], 'train'], paint: { 'circle-radius': 3, 'circle-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-color': colour, 'circle-pitch-alignment': 'map' } }, first);
-  map.addLayer({ id: 'tm-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13, paint: {
+  if (full) map.addLayer({ id: 'tm-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13, paint: {
     'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 14, ['coalesce', ['get', 'render_height'], 6]], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': .88 } });
   map.addLayer(layer);
-  map.addLayer({ id: 'tm-stations', type: 'symbol', source: 'tm-stops', filter: ['==', ['get', 'mode'], 'train'], layout: { 'text-field': ['concat', ['get', 'name'], ' station'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-offset': [0, 1.2] }, paint: { 'text-halo-width': 2 } });
-  tick(); setInterval(tick, 500);
-  await loadNetwork();
+  if (full) map.addLayer({ id: 'tm-stations', type: 'symbol', source: 'tm-stops', filter: ['==', ['get', 'mode'], 'train'], layout: { 'text-field': ['concat', ['get', 'name'], ' station'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-offset': [0, 1.2] }, paint: { 'text-halo-width': 2 } });
+  tick(); drawNetwork();
 });
+let net = null;
+function drawNetwork() {
+  if (!net || !map.getSource('tm-net')) return;
+  const n = net, fc = features => ({ type: 'FeatureCollection', features });
+  map.getSource('tm-net').setData(fc(n.lines.map(l => ({ type: 'Feature', properties: { mode: l.mode, names: `|${l.names.join('|')}|` }, geometry: { type: 'LineString', coordinates: decodePolyline(l.poly) } }))));
+  map.getSource('tm-stops').setData(fc(n.stops.map(s => ({ type: 'Feature', properties: { id: s.id, name: s.name, mode: s.mode }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } }))));
+}
 async function loadNetwork() {
   try {
-    const n = await api('/api/network');
-    const fc = features => ({ type: 'FeatureCollection', features });
-    map.getSource('tm-net').setData(fc(n.lines.map(l => ({ type: 'Feature', properties: { mode: l.mode, names: `|${l.names.join('|')}|` }, geometry: { type: 'LineString', coordinates: decodePolyline(l.poly) } }))));
-    map.getSource('tm-stops').setData(fc(n.stops.map(s => ({ type: 'Feature', properties: { id: s.id, name: s.name, mode: s.mode }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } }))));
+    const n = net = await api('/api/network');
+    typical = n.typical; drawNetwork();
     panels.setStops(n.stops);
     const names = [...new Set(n.lines.filter(l => l.mode === 'bus').flatMap(l => l.names))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     $('route').append(...names.map(x => el('option', { value: x, textContent: 'Bus ' + x })));
   } catch (e) { console.warn('Route lines:', e.message); setTimeout(loadNetwork, 15e3); }
 }
 const panels = initPanels({ map, colours: COLOURS, getTime: () => simT, isLive: () => isLive, onOpen: () => phone.matches && deselect() });
-syncButtons(); loadAround(simT); pollGps(); pollRail();
+syncButtons(); tick(); setInterval(tick, 500); pollGps(); pollRail(); loadNetwork();

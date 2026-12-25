@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { unzipFirst, decodeVehicles } from './gtfsrt.mjs';
 import { buildPath, distanceAt, nearestOnPath, timeAt } from './web/motion.js';
 import { STATIONS, crsOf, fetchBoard, matchService, matchTrips } from './rail.mjs';
-import { Patterns } from './patterns.mjs';
+import { Patterns, ordinaryDay } from './patterns.mjs';
+import { loadJson, saveJson } from './store.mjs';
 
 try { process.loadEnvFile(new URL('./.env', import.meta.url)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
 
@@ -24,7 +25,7 @@ const modeOf = m => MODES[m] || (/RAIL|LONG_DISTANCE|SUBURBAN/.test(m) ? 'train'
 // The timetable service is free and shared: at most three requests at once, and wait when it says so.
 let active = 0;
 const waiting = [];
-async function get(url) {
+async function get(url, limit = 30e3) {
   const shared = url.startsWith(TRANSITOUS);
   if (shared) { 
     if (waiting.length >= 60) throw Object.assign(new Error('Busy right now, please try again shortly.'), { status: 503 });
@@ -32,7 +33,7 @@ async function get(url) {
   }
   try {
     for (let tries = 0; ; tries++) {
-      const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(30e3) });
+      const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(limit) });
       if (r.ok) return r;
       if (r.status !== 429 || tries === 3) throw new Error(`${new URL(url).host} answered ${r.status}`);
       const wait = Number(r.headers.get('retry-after')) || 2 ** tries;
@@ -88,11 +89,17 @@ setInterval(() => patterns.flush().catch(e => console.error('History:', e.messag
 const headsigns = new Map(); // trip id -> destination, looked up a few at a time to go easy on the free service
 const busLive = new Map(); // trip id -> { late, busy, at }
 
+// This download sometimes stalls just after the server wakes, and a second try gets through.
+const gpsFile = async () => {
+  const load = async limit => (await get(GPS_URL, limit)).arrayBuffer();
+  try { return await load(10e3); } catch (e) { if (e.name !== 'TimeoutError') throw e; return load(); }
+};
+
 const live = cached(1, GPS_TTL, async () => {
   const now = Date.now(), b = Math.floor(now / BUCKET) * BUCKET;
   // Late buses belong to trips scheduled earlier, so look back half an hour too.
   const [zip, ...near] = await Promise.all([
-    get(GPS_URL).then(r => r.arrayBuffer()),
+    gpsFile(),
     ...[-3, -2, -1, 0, 1].map(i => bucket(b + i * BUCKET).catch(() => null)),
   ]);
   const segsOf = new Map();
@@ -192,10 +199,17 @@ const plan = cached(100, 60e3, async k => {
 });
 
 // Route lines and stops, gathered from trips at three busy times of the day.
+// Kept on disk too, because the host stops this app when idle and every restart would gather them again.
+const NETWORK = new URL('network.json', DATA);
 const network = cached(2, 24 * 3600e3, async day => {
+  const kept = await loadJson(NETWORK, null).catch(() => null);
+  if (kept?.day === day) return kept;
   const lines = new Map(), stops = new Map();
-  const parts = await Promise.all([8.5, 12.5, 17.5].map(h => bucket(Date.parse(day) + h * 3600e3)));
-  for (const s of parts.flat()) {
+  const on = async d => (await Promise.all([8.5, 12.5, 17.5].map(h => bucket(Date.parse(d) + h * 3600e3)))).flat();
+  let parts = await on(day), typical = null;
+  // On days like Christmas almost nothing runs, so draw an ordinary weekday's routes and stops as well.
+  if (new Set(parts.filter(s => s.mode === 'bus').map(s => s.name)).size < 10) { typical = ordinaryDay(day); parts = [...parts, ...await on(typical)]; }
+  for (const s of parts) {
     const k = s.mode + s.poly;
     if (!lines.has(k)) lines.set(k, { mode: s.mode, poly: s.poly, names: new Set() });
     lines.get(k).names.add(s.name);
@@ -205,7 +219,9 @@ const network = cached(2, 24 * 3600e3, async day => {
       if (!stops.has(sk)) stops.set(sk, { id: s.mode === 'train' ? parent : stopId, name, lat, lon, mode: s.mode });
     }
   }
-  return { lines: [...lines.values()].map(l => ({ ...l, names: [...l.names] })), stops: [...stops.values()] };
+  const out = { day, typical, lines: [...lines.values()].map(l => ({ ...l, names: [...l.names] })), stops: [...stops.values()] };
+  if (out.lines.length) await saveJson(NETWORK, out).catch(e => console.error('Network:', e.message));
+  return out;
 });
 
 const trip = cached(200, 60e3, async id => {
