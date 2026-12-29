@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPath, distanceAt, pointAt, nearestOnPath, orderSegments, decodePolyline, fromLondon, london } from '../web/motion.js';
-import { decodeVehicles } from '../gtfsrt.mjs';
+import { decodeVehicles, operatorId } from '../gtfsrt.mjs';
+import { CoachMatcher } from '../coaches.mjs';
 
 const enc = pts => { let o = '', a = 0, b = 0; const w = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 32) { s += String.fromCharCode((32 | v & 31) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
   for (const [x, y] of pts) { const p = Math.round(y * 1e5), q = Math.round(x * 1e5); o += w(p - a) + w(q - b); a = p; b = q; } return o; };
@@ -37,4 +38,27 @@ test('GPS decoder reads a vehicle and applies the area filter', () => {
   const [v] = decodeVehicles(feed, [-2, 50, -1, 51]);
   assert.equal(v.id, 'BUS1'); assert.equal(v.tripId, 'VJ1'); assert.equal(v.time, 100);
   assert.equal(decodeVehicles(feed, [0, 50, 1, 51]).length, 0);
+});
+test('operator trip id is found whatever the timetable service calls the feed', () => {
+  assert.equal(operatorId('20261223_18:45_gb-dft-bods_VJ56bb'), 'VJ56bb');
+  assert.equal(operatorId('20261228_18:45_gb-dft-bods-south-west_VJ56bb'), 'VJ56bb');
+  assert.equal(operatorId('20261228_18:08_gb-national-rail_Q50346_20261228_20261228'), null);
+});
+test('a coach is matched to a service only when it is seen twice and nothing else fits', () => {
+  // 10 km east in 20 minutes, then the same road back.
+  const road = (a, b, dep, arr) => buildPath([seg(a, b, dep, arr)], ([x, y]) => [x * 1e4, y * 1e4]);
+  const at = (x, min, bearing = 90) => [{ id: 'BF21DBZ', pos: [x * 1e4, 20], bearing, time: min * 60 }];
+  const out = new Map([['east', road(0, 1, 0, 20)], ['west', road(1, 0, 0, 20)]]);
+  const m = new CoachMatcher();
+  assert.equal(m.match(at(.4, 10), out).size, 0);               // one sighting is not enough
+  assert.equal(m.match(at(.4, 10), out).size, 0);               // nor is the same one again
+  assert.deepEqual(m.match(at(.5, 12), out).get('BF21DBZ'), { trip: 'east', late: 2 * M });
+  const both = new Map([...out, ['rival', road(0, 1, 5, 25)]]);
+  assert.equal(m.match(at(.6, 14), both).get('BF21DBZ').trip, 'east'); // a rival doesn't undo it
+  const n = new CoachMatcher();
+  n.match(at(.4, 10), both); assert.equal(n.match(at(.5, 12), both).size, 0); // two services fit
+  const w = new CoachMatcher();
+  w.match(at(.6, 10, 270), out); assert.equal(w.match(at(.5, 12, 270), out).get('BF21DBZ').trip, 'west');
+  const p = new CoachMatcher(), pair = min => [...at(.4 + min / 100, 10 + min), { ...at(.4, 10 + min)[0], id: 'BF21DBX' }];
+  p.match(pair(0), out); assert.equal(p.match(pair(2), out).size, 0); // two coaches can't be one service
 });

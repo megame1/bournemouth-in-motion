@@ -32,6 +32,10 @@ function* fields(b) {
 const msg = b => { const o = {}; if (b) for (const [k, v] of fields(b)) o[k] = v; return o; };
 const str = v => (v ? v.toString('utf8') : '');
 
+// The operator's own trip id inside a timetable trip id, such as VJ1 in 20261228_18:45_gb-dft-bods-south-west_VJ1.
+// The feed name in the middle changes now and then, so only its start is relied on.
+export const operatorId = id => /_gb-dft-bods[^_]*_(.+)$/.exec(id)?.[1] || null;
+
 export function decodeVehicles(buf, [w, s, e, n]) {
   const out = [];
   for (const [k, ent] of fields(buf)) {

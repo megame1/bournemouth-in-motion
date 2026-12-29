@@ -2,9 +2,10 @@ import http from 'node:http';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
-import { unzipFirst, decodeVehicles } from './gtfsrt.mjs';
+import { unzipFirst, decodeVehicles, operatorId } from './gtfsrt.mjs';
 import { buildPath, distanceAt, nearestOnPath, timeAt } from './web/motion.js';
 import { STATIONS, crsOf, fetchBoard, matchService, matchTrips } from './rail.mjs';
+import { CoachMatcher } from './coaches.mjs';
 import { Patterns, ordinaryDay } from './patterns.mjs';
 import { loadJson, saveJson } from './store.mjs';
 
@@ -73,7 +74,7 @@ const bucket = cached(150, 30 * 60e3, async b => {
     if (!mode || !t) continue;
     segs.push({ id: t.tripId, name: tidy(t.displayName || t.routeShortName, mode), mode, from: stop(s.from), to: stop(s.to),
       dep: Date.parse(s.departure), arr: Date.parse(s.arrival), rt: !!s.realTime, poly: s.polyline });
-    const vj = t.tripId.split('gb-dft-bods_')[1];
+    const vj = operatorId(t.tripId);
     if (vj) tripInfo.set(vj, { id: t.tripId, name: t.displayName || '' });
   }
   if (tripInfo.size > 20000) for (const k of [...tripInfo.keys()].slice(0, 10000)) tripInfo.delete(k);
@@ -87,6 +88,7 @@ const DATA = new URL(process.env.DATA_DIR || './data/', import.meta.url);
 const patterns = await new Patterns(DATA).load();
 setInterval(() => patterns.flush().catch(e => console.error('History:', e.message)), 60e3);
 const headsigns = new Map(); // trip id -> destination, looked up a few at a time to go easy on the free service
+const coaches = new CoachMatcher();
 const busLive = new Map(); // trip id -> { late, busy, at }
 
 // This download sometimes stalls just after the server wakes, and a second try gets through.
@@ -128,6 +130,15 @@ const live = cached(1, GPS_TTL, async () => {
       trip: t?.id || null, name: t?.name || routeName.get(v.routeId) || '' });
   }
   const named = [...seen.values()].filter(v => v.trip);
+  // Coaches go by their number plate in this feed; local buses go by a fleet number.
+  const plates = [...seen.values()].filter(v => !v.name && /^[A-Z]{2}\d\d[A-Z]{3}$/.test(v.id)), services = new Map(), names = new Map();
+  const live = new Set(named.map(v => v.trip));
+  if (plates.length) for (const [id, segs] of segsOf) {
+    const [first] = segs.values();
+    if (first.mode === 'coach' && !live.has(id)) { services.set(id, buildPath(segs.values(), project)); names.set(id, first.name); }
+  }
+  for (const [id, { trip, late }] of coaches.match(plates.map(v => ({ ...v, pos: project([v.lon, v.lat]) })), services))
+    Object.assign(seen.get(id), { trip, late, name: names.get(trip) });
   for (const v of named.filter(v => !headsigns.has(v.trip)).slice(0, 4)) trip(v.trip).then(t => headsigns.set(v.trip, t.headsign), () => {});
   if (headsigns.size > 5000) headsigns.clear();
   for (const v of named) if (v.late !== null && headsigns.has(v.trip)) patterns.recordLate({ trip: v.trip, route: v.name, headsign: headsigns.get(v.trip), late: v.late, t: now });

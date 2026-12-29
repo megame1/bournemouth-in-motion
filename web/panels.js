@@ -25,6 +25,12 @@ export function busyBadge(busy, usual) {
   return [el('span', { className: `busy ${usual.guess ? 'guess' : LEVEL[usual.level]}`, textContent: usual.text }), usual.slow ? el('small', { className: 'warn', textContent: usual.slow + '.' }) : null].filter(Boolean);
 }
 
+// The timetable service renamed its bus stops in December 2026, and no longer knows the names saved before then.
+for (const k of ['savedStops', 'alerts']) {
+  const old = storage.getItem(k);
+  if (old?.includes('"gb-dft-bods_')) try { storage.setItem(k, old.replaceAll('"gb-dft-bods_', '"gb-dft-bods-south-west_')); } catch { /* storage full: keep the old names */ }
+}
+
 export function initPanels(ctx) { // ctx: { map, colours, getTime, isLive }
   let stops = [], board = null, boardTimer, tab = 'map';
   const store = new AlertStore(storage);

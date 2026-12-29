@@ -4,12 +4,12 @@ import { Fleet, CAR_GAP } from './models.js';
 import { $, LEVEL, el, api, initPanels, busyBadge, lateText } from './panels.js';
 
 const maplibregl = window.maplibregl;
-const COLOURS = { bus: '#0a6fd1', train: '#27357e', coach: '#c2410c', ferry: '#0f766e' };
-const LINES = { bus: '#3d9df5', train: '#e8402f', coach: '#f08a4b', ferry: '#2fb5a6' };
-const NAMES = { bus: 'Buses', train: 'Trains', coach: 'Coaches', ferry: 'Ferries' };
-const ONE = { bus: 'Bus', train: 'Train', coach: 'Coach', ferry: 'Ferry' };
+const COLOURS = { bus: '#0a6fd1', train: '#27357e', coach: '#c2410c', ferry: '#0f766e', unknown: '#66727a' };
+const LINES = { bus: '#3d9df5', train: '#e8402f', coach: '#f08a4b', ferry: '#2fb5a6', unknown: '#8b979e' };
+const NAMES = { bus: 'Buses', train: 'Trains', coach: 'Coaches', ferry: 'Ferries', unknown: 'Route not given' };
+const ONE = { bus: 'Bus', train: 'Train', coach: 'Coach', ferry: 'Ferry', unknown: 'Route not given' }; // unknown: a live bus or coach whose route nobody has told us
 const BUSY = ['#2fa866', '#f0b429', '#d93f3f'];
-const LENGTH = { bus: 11, coach: 12.4, train: CAR_GAP * 5, ferry: 130 };
+const LENGTH = { bus: 11, unknown: 11, coach: 12.4, train: CAR_GAP * 5, ferry: 130 };
 const BUCKET = 600e3, MIN = 60e3;
 
 // ---------- map ----------
@@ -81,7 +81,7 @@ function paint(name) {
 // ---------- state ----------
 const fleet = new Fleet(COLOURS);
 const trips = new Map(), gps = new Map(), loaded = new Map();
-const shown = { bus: true, train: true, coach: true, ferry: true };
+const shown = { unknown: true, bus: true, train: true, coach: true, ferry: true };
 let isLive = true, simT = Date.now(), speed = 1, last = performance.now(), route = '', selected = null, following = false, drawn = [];
 let rail = { configured: false, trips: {} };
 let tripError = '', gpsError = '', gpsReady = false, epoch = 0, typical = null;
@@ -170,7 +170,7 @@ function vehicles() {
     if (g.path) { g.pos = pointAt(g.path, g.d0 + (g.d1 - g.d0) * f); g.angle = g.pos[2]; }
     else if (g.p1) g.pos = [g.p0[0] + (g.p1[0] - g.p0[0]) * f, g.p0[1] + (g.p1[1] - g.p0[1]) * f, g.angle];
     if (g.trip) tracked.add(g.trip);
-    out.push({ key: 'gps:' + g.id, mode: trips.get(g.trip)?.mode === 'coach' ? 'coach' : 'bus', name: g.name, trip: g.trip, pos: g.pos, gps: g, busy: g.busy });
+    out.push({ key: 'gps:' + g.id, mode: trips.get(g.trip)?.mode === 'coach' ? 'coach' : g.name ? 'bus' : 'unknown', name: g.name, trip: g.trip, pos: g.pos, gps: g, busy: g.busy });
   }
   for (const t of trips.values()) {
     if (isLive && (tracked.has(t.id) || (t.mode === 'bus' && !$('est').checked))) continue;
@@ -197,7 +197,7 @@ const layer = {
     last = now;
     // Real size up close; enlarged further out so vehicles stay visible.
     const scale = Math.max(1, 2 ** (16.3 - map.getZoom()));
-    const all = vehicles(), counts = { bus: 0, train: 0, coach: 0, ferry: 0 };
+    const all = vehicles(), counts = { bus: 0, train: 0, coach: 0, ferry: 0, unknown: 0 };
     drawn = [];
     fleet.begin();
     for (const v of all) {
@@ -235,8 +235,9 @@ function drawLabels(matrix) {
     v.sx = v.sy = -999;
     if (point.w <= 0) continue;
     v.sx = (point.x / point.w + 1) / 2 * w; v.sy = (1 - point.y / point.w) / 2 * h;
-    if (!labels || !v.name || v.sx < 0 || v.sx > w || v.sy < 0 || v.sy > h) continue;
-    const text = v.mode === 'ferry' ? 'Ferry' : v.name, tw = ctx.measureText(text).width + 10, y = v.sy - 24;
+    const text = v.mode === 'ferry' ? 'Ferry' : v.name || (v.mode === 'unknown' ? ONE.unknown : '');
+    if (!labels || !text || v.sx < 0 || v.sx > w || v.sy < 0 || v.sy > h) continue;
+    const tw = ctx.measureText(text).width + 10, y = v.sy - 24;
     ctx.fillStyle = v.key === selected?.key ? '#ffcf4a' : COLOURS[v.mode];
     ctx.beginPath(); ctx.roundRect(v.sx - tw / 2, y - 8, tw, 16, 4); ctx.fill();
     ctx.fillStyle = v.key === selected?.key ? '#1b2a30' : '#fff'; ctx.fillText(text, v.sx, y + 1);
@@ -264,7 +265,7 @@ async function select(v) {
   $('card').hidden = false; $('card').style.setProperty('--c', COLOURS[v.mode]);
   $('cName').textContent = v.name || ONE[v.mode]; $('cDest').textContent = ''; $('cStops').replaceChildren();
   describe();
-  if (!v.trip) { $('cStops').append(el('li', { textContent: '' }), 'Stops aren’t available for this bus.'); return; }
+  if (!v.trip) { $('cStops').append(el('li', { textContent: '' }), v.mode === 'unknown' ? 'We only know where this vehicle is. Its route isn’t in the live data, so its stops can’t be shown.' : 'Stops aren’t available for this bus.'); return; }
   try {
     const t = await api('/api/trip?id=' + encodeURIComponent(v.trip));
     if (selected !== s) return;
@@ -286,6 +287,9 @@ function describe(scroll) {
   if (!s) return;
   if (performance.now() - s.seen > 20e3) return deselect();
   const g = s.gpsId && gps.get(s.gpsId), age = g && Math.max(0, Math.round((Date.now() / 1e3 - g.time)));
+  // A route can become known, or change, while the card is open.
+  const now = g && g.trip !== s.trip && drawn.find(v => v.key === s.key && v.trip === g.trip); // once the map has caught up
+  if (now) { const was = following; select(now); return follow(was); }
   const r = isLive && s.mode === 'train' ? rail.trips[s.trip] : null, busy = g?.busy || r?.busy;
   const how = r ? `Live, ${r.unknown ? 'delayed, no new time yet' : r.late == null ? 'time not confirmed' : lateText(r.late)}${r.reason ? '. ' + r.reason.replace(/\.$/, '') : ''}` : g ? `Live${g.late != null ? ', ' + lateText(g.late) : ''}${age >= 90 ? `, last seen ${Math.round(age / 60)} min ago` : ''}` : s.rt && isLive ? 'Live' : 'Scheduled times';
   $('cSub').textContent = (s.operator ? s.operator + '. ' : '') + how + '.';
@@ -306,12 +310,12 @@ function describe(scroll) {
 }
 
 // ---------- controls ----------
-const countEl = {};
+const countEl = {}, rowEl = {};
 for (const m of Object.keys(NAMES)) {
   const box = el('input', { type: 'checkbox', checked: true }), n = countEl[m] = el('b', { textContent: '–' }), sw = el('span', { className: 'swatch' });
   sw.style.background = LINES[m];
   box.onchange = () => { shown[m] = box.checked; filterLines(); };
-  $('modes').append(el('label', { className: 'mode' }, box, sw, NAMES[m], n));
+  $('modes').append(rowEl[m] = el('label', { className: 'mode', hidden: m === 'unknown' }, box, sw, NAMES[m], n));
 }
 const PLACES = { 'Town centre': [CENTRE, 15.4, 18], 'Train station': [[-1.8645, 50.7272], 16.3, -30], 'Pier': [[-1.8755, 50.7165], 16, -10], 'Poole': [[-1.983, 50.7185], 15, 30], 'Christchurch': [[-1.78, 50.736], 14.8, 0], 'Whole area': [[-1.87, 50.735], 11.9, 0] };
 for (const [name, [center, zoom, bearing]] of Object.entries(PLACES))
@@ -359,7 +363,7 @@ function tick() {
   if (document.activeElement !== $('slider')) { $('clock').textContent = l.hhmm; $('slider').value = l.h * 60 + l.m; }
   if (document.activeElement !== $('date')) $('date').value = l.date;
   if (map.getLayer('vehicles')) paint(sunIsUp(simT) ? 'day' : 'night');
-  if (lastCounts) for (const m in lastCounts) countEl[m].textContent = lastCounts[m];
+  if (lastCounts) { for (const m in lastCounts) countEl[m].textContent = lastCounts[m]; rowEl.unknown.hidden = !lastCounts.unknown; }
   describe();
   const quiet = isLive && gpsReady && !gpsError && lastCounts && (typical || l.h < 6);
   const text = mapError || tripError || (isLive && (gpsError || (!gpsReady ? 'Loading live buses…' : net ? '' : 'Loading routes and stops…'))) || (isLive ? '' : 'Showing scheduled times.');
