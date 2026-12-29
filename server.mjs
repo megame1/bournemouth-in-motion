@@ -2,7 +2,7 @@ import http from 'node:http';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
-import { unzipFirst, decodeVehicles, operatorId } from './gtfsrt.mjs';
+import { unzipFirst, decodeVehicles, oncePerTrip, operatorId } from './gtfsrt.mjs';
 import { buildPath, distanceAt, nearestOnPath, timeAt } from './web/motion.js';
 import { STATIONS, crsOf, fetchBoard, matchService, matchTrips } from './rail.mjs';
 import { CoachMatcher } from './coaches.mjs';
@@ -173,7 +173,7 @@ async function rail() {
 const stopTimes = cached(300, 60e3, async k => {
   const [stopId, time, n] = JSON.parse(k);
   const j = await (await get(`${MOTIS}/stoptimes?${new URLSearchParams({ stopId, n, time: new Date(time).toISOString() })}`)).json();
-  return (j.stopTimes || []).filter(s => modeOf(s.mode) && s.place.departure).map(s => ({ trip: s.tripId, mode: modeOf(s.mode), route: tidy(s.displayName || s.routeShortName, modeOf(s.mode)),
+  return oncePerTrip((j.stopTimes || []).filter(s => modeOf(s.mode) && s.place.departure), stopId).map(s => ({ trip: s.tripId, mode: modeOf(s.mode), route: tidy(s.displayName || s.routeShortName, modeOf(s.mode)),
     headsign: s.headsign || s.tripTo?.name || '', operator: s.agencyName || '', stopName: s.place.name, sched: Date.parse(s.place.scheduledDeparture), rt: s.realTime ? Date.parse(s.place.departure) : null,
     platform: s.place.track || '', cancelled: !!(s.cancelled || s.tripCancelled) }));
 });

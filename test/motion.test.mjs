@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPath, distanceAt, pointAt, nearestOnPath, orderSegments, decodePolyline, fromLondon, london, Sharpness } from '../web/motion.js';
-import { decodeVehicles, operatorId } from '../gtfsrt.mjs';
+import { decodeVehicles, oncePerTrip, operatorId } from '../gtfsrt.mjs';
 import { CoachMatcher } from '../coaches.mjs';
 
 const enc = pts => { let o = '', a = 0, b = 0; const w = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 32) { s += String.fromCharCode((32 | v & 31) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
@@ -105,4 +105,12 @@ test('sharpness tries again once a busy computer is freer', () => {
   const s = new Sharpness(2), clock = { t: 0 };
   drive(s, 60, () => 5, clock); assert.equal(s.ratio, 2);
   drive(s, 60, r => Math.min(60, 80 / r ** 2), clock); assert.ok(s.ratio < 2);
+});
+test('a stop board lists each bus once, at the stop that was asked for', () => {
+  const call = (tripId, stopId, min, parentId) => ({ tripId, place: { stopId, parentId, scheduledDeparture: new Date(min * M).toISOString() } });
+  const show = (l, id) => oncePerTrip(l, id).map(s => s.tripId + s.place.stopId + Date.parse(s.place.scheduledDeparture) / M);
+  assert.deepEqual(show([call('a', 'X', 38), call('a', 'Y', 39), call('a', 'X', 43)], 'Y'), ['aY39']);
+  assert.deepEqual(show([call('a', 'Y', 39), call('b', 'X', 40), call('b', 'Z', 41)], 'Y'), ['aY39', 'bX40']); // the other side of the road stays
+  assert.deepEqual(show([call('a', 'Y', 10), call('a', 'Y', 50)], 'Y'), ['aY10', 'aY50']);                    // a circular really comes back
+  assert.deepEqual(show([call('t', 'P2', 5, 'S'), call('u', 'P3', 6, 'S')], 'S'), ['tP25', 'uP36']);          // platforms of a station
 });

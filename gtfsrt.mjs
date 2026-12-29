@@ -49,3 +49,18 @@ export function decodeVehicles(buf, [w, s, e, n]) {
   }
   return out;
 }
+
+// A stop's departures also include other stops nearby with the same name, so a bus calling at several of them comes back
+// several times. Keep its call at the stop that was asked for, or else its first, and drop repeats close together.
+export function oncePerTrip(stopTimes, stopId) {
+  const here = s => s.place.stopId === stopId || s.place.parentId === stopId, time = s => Date.parse(s.place.scheduledDeparture);
+  const calls = new Map();
+  for (const s of [...stopTimes].sort((a, b) => time(a) - time(b))) calls.set(s.tripId, [...(calls.get(s.tripId) || []), s]);
+  const keep = new Set();
+  for (const all of calls.values()) {
+    const at = all.filter(here);
+    let last = -Infinity;
+    for (const s of at.length ? at : all.slice(0, 1)) if (time(s) - last > 15 * 60e3) { keep.add(s); last = time(s); }
+  }
+  return stopTimes.filter(s => keep.has(s));
+}
