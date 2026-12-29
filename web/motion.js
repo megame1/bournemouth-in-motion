@@ -105,3 +105,43 @@ export function fromLondon(date, minutes) {
   const guess = Date.parse(date + 'T00:00:00Z') + minutes * 60e3, l = london(guess);
   return guess - (Date.parse(`${l.date}T${l.hhmm}:00Z`) - guess);
 }
+
+// Picks how sharply to draw the map: full sharpness, unless frames come slowly and fewer pixels really help.
+// frame() takes the time of each drawn frame and returns a new pixel ratio when it should change, otherwise null.
+const SLOW = 26, FAST = 50, WINDOW = 2000, LOWEST = .6; // below 30, so a browser saving battery at 30 frames a second isn't slow
+export class Sharpness {
+  constructor(full) { this.full = this.ratio = this.ceiling = full; this.floor = this.lowest = Math.min(LOWEST, full); this.slow = this.fast = this.stuck = 0; this.trial = null; this.pause(3000); }
+  // Loading, or coming back to the tab, says nothing about speed.
+  pause(ms = 1000) { this.wait = ms; this.start = null; }
+  set(ratio, fps) { this.trial = { from: this.ratio, fps }; this.ratio = ratio; this.slow = this.fast = 0; this.pause(500); return ratio; }
+  frame(now) {
+    if (now - this.last > 5000) this.pause(); // some browsers stop drawing a covered window without saying so
+    this.last = now;
+    if (this.start === null) { this.start = now + this.wait; this.count = 0; return null; }
+    if (now < this.start) return null;
+    if (!this.count++) { this.start = now; return null; }
+    const took = now - this.start;
+    if (took < WINDOW) return null;
+    const fps = (this.count - 1) * 1000 / took, { trial } = this;
+    this.start = now; this.count = 1;
+    // Browsers hold a minimised or covered window to one frame a second, often without saying it's hidden.
+    if (fps < 1.5) return null;
+    // Lowering didn't help before, but the computer is much freer now, so it may next time.
+    if (this.stuck && fps > this.stuck * 1.5) { this.floor = this.lowest; this.stuck = 0; }
+    if (trial) {
+      this.trial = null;
+      const up = this.ratio > trial.from;
+      // Fewer pixels didn't help, or more were too many: go back, and don't try that again.
+      if (up ? fps < 40 : fps < trial.fps * 1.15) {
+        if (up) this.ceiling = trial.from; else { this.floor = trial.from; this.stuck = fps; }
+        this.ratio = trial.from; this.slow = this.fast = 0; this.pause(500);
+        return this.ratio;
+      }
+    }
+    this.slow = fps < SLOW ? this.slow + 1 : 0;
+    this.fast = fps > FAST ? this.fast + 1 : 0;
+    if (this.slow >= 2 && this.ratio > this.floor) return this.set(Math.max(this.floor, this.ratio * Math.max(.5, Math.min(.85, Math.sqrt(fps / 35)))), fps);
+    if (this.fast >= 5 && this.ratio < this.ceiling) return this.set(Math.min(this.ceiling, this.ratio * 1.25), fps);
+    return null;
+  }
+}

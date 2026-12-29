@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPath, distanceAt, pointAt, nearestOnPath, orderSegments, decodePolyline, fromLondon, london } from '../web/motion.js';
+import { buildPath, distanceAt, pointAt, nearestOnPath, orderSegments, decodePolyline, fromLondon, london, Sharpness } from '../web/motion.js';
 import { decodeVehicles, operatorId } from '../gtfsrt.mjs';
 import { CoachMatcher } from '../coaches.mjs';
 
@@ -61,4 +61,48 @@ test('a coach is matched to a service only when it is seen twice and nothing els
   w.match(at(.6, 10, 270), out); assert.equal(w.match(at(.5, 12, 270), out).get('BF21DBZ').trip, 'west');
   const p = new CoachMatcher(), pair = min => [...at(.4 + min / 100, 10 + min), { ...at(.4, 10 + min)[0], id: 'BF21DBX' }];
   p.match(pair(0), out); assert.equal(p.match(pair(2), out).size, 0); // two coaches can't be one service
+});
+
+// Runs the map for some seconds on a computer whose speed depends on the sharpness; returns every sharpness it tried.
+const drive = (s, seconds, speed, clock = { t: 0 }) => {
+  const tried = [], end = clock.t + seconds * 1000;
+  while (clock.t < end) { clock.t += 1000 / speed(s.ratio); const r = s.frame(clock.t); if (r) tried.push(r); }
+  return tried;
+};
+test('sharpness stays full when the map runs well enough', () => {
+  for (const fps of [30, 60, 144]) assert.deepEqual(drive(new Sharpness(2), 60, () => fps), []);
+});
+test('sharpness drops when that makes a slow map faster, and settles', () => {
+  const s = new Sharpness(2), clock = { t: 0 }, speed = r => Math.min(60, 60 / r ** 2); // 15 a second at full
+  drive(s, 40, speed, clock);
+  assert.ok(s.ratio < 1.6 && s.ratio >= .6); assert.ok(speed(s.ratio) >= 26);
+  assert.deepEqual(drive(s, 120, speed, clock), []);
+});
+test('a very slow map is lowered within 15 seconds, never below the limit', () => {
+  const s = new Sharpness(2); drive(s, 15, r => 8 / r ** 2);
+  assert.ok(s.ratio <= 1); drive(s, 60, r => 8 / r ** 2); assert.ok(s.ratio >= .6);
+});
+test('sharpness goes back to full when lowering it does not help', () => {
+  const s = new Sharpness(2); drive(s, 60, () => 10); assert.equal(s.ratio, 2);
+});
+test('sharpness returns after a passing slow spell', () => {
+  const s = new Sharpness(2), clock = { t: 0 };
+  drive(s, 12, r => 30 / r ** 2, clock); assert.ok(s.ratio < 2);
+  drive(s, 90, () => 60, clock); assert.equal(s.ratio, 2);
+});
+test('time away from the tab does not count as slow', () => {
+  const s = new Sharpness(2), clock = { t: 0 };
+  for (let i = 0; i < 5; i++) { drive(s, 5, () => 60, clock); clock.t += 60e3; if (i % 2) s.pause(); }
+  assert.equal(s.ratio, 2);
+});
+test('a minimised window, held to one frame a second, changes nothing', () => {
+  const s = new Sharpness(2), clock = { t: 0 };
+  assert.deepEqual(drive(s, 60, () => 1, clock), []);
+  drive(s, 60, r => Math.min(60, 60 / r ** 2), clock); assert.ok(s.ratio < 1.6); // and it still adjusts afterwards
+  const settled = s.ratio; drive(s, 60, () => 1, clock); assert.equal(s.ratio, settled);
+});
+test('sharpness tries again once a busy computer is freer', () => {
+  const s = new Sharpness(2), clock = { t: 0 };
+  drive(s, 60, () => 5, clock); assert.equal(s.ratio, 2);
+  drive(s, 60, r => Math.min(60, 80 / r ** 2), clock); assert.ok(s.ratio < 2);
 });

@@ -1,5 +1,5 @@
 import * as THREE from '/lib/three.module.js';
-import { buildPath, decodePolyline, distanceAt, pointAt, nearestOnPath, london, fromLondon } from './motion.js';
+import { buildPath, decodePolyline, distanceAt, pointAt, nearestOnPath, london, fromLondon, Sharpness } from './motion.js';
 import { Fleet, CAR_GAP } from './models.js';
 import { $, LEVEL, el, api, initPanels, busyBadge, lateText } from './panels.js';
 
@@ -195,6 +195,8 @@ const layer = {
     const now = performance.now();
     simT = isLive ? Date.now() : simT + Math.min(now - last, 1000) * speed;
     last = now;
+    const ratio = sharp.frame(now);
+    if (ratio) setTimeout(() => map.setPixelRatio(ratio)); // not in the middle of drawing a frame
     // Real size up close; enlarged further out so vehicles stay visible.
     const scale = Math.max(1, 2 ** (16.3 - map.getZoom()));
     const all = vehicles(), counts = { bus: 0, train: 0, coach: 0, ferry: 0, unknown: 0 };
@@ -221,11 +223,15 @@ const layer = {
     map.triggerRepaint();
   },
 };
-let lastCounts = null;
+let lastCounts = null, sharp = new Sharpness(devicePixelRatio);
+document.addEventListener('visibilitychange', () => sharp.pause());
+// Browser zoom, or a move to another screen, changes what full sharpness is.
+let screenRatio = devicePixelRatio;
+addEventListener('resize', () => { if (devicePixelRatio === screenRatio) return; screenRatio = devicePixelRatio; sharp = new Sharpness(screenRatio); map.setPixelRatio(screenRatio); });
 
 const canvas = $('labels'), ctx = canvas.getContext('2d'), point = new THREE.Vector4();
 function drawLabels(matrix) {
-  const w = innerWidth, h = innerHeight, r = devicePixelRatio;
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, Math.max(1, sharp.ratio));
   if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) { canvas.width = Math.round(w * r); canvas.height = Math.round(h * r); }
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, w, h);
   ctx.font = '600 12px Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
